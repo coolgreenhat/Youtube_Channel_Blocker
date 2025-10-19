@@ -1,0 +1,169 @@
+/* YouTube Channel Blocker Styles */
+
+/* Block Button Styles */
+.yt-block-button {
+  background: #ff4444;
+  color: white;
+  border: none;
+  border-radius: 50%;
+  padding: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  margin-left: 6px;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  font-family: "Roboto", "Arial", sans-serif;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+}
+
+.yt-block-button:hover {
+  background: #ff6666;
+  transform: translateY(-1px);
+}
+
+.yt-block-button.blocked {
+  background: #4caf50;
+}
+
+.yt-block-button.blocked:hover {
+  background: #66bb6a;
+}
+
+.yt-block-button:active {
+  transform: translateY(0);
+}
+
+/* Position block button relative to channel name container */
+ytd-video-meta-block,
+.yt-lockup-metadata-view-model__text-container {
+  position: relative !important;
+}
+
+/* Ensure block button doesn't interfere with existing layout */
+.yt-block-button {
+  position: relative;
+  z-index: 1000;
+  max-width: 80px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+/* Notification styles */
+.yt-block-notification {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  background: #333;
+  color: white;
+  padding: 12px 20px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  z-index: 10000;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  animation: slideIn 0.3s ease;
+  font-family: "Roboto", "Arial", sans-serif;
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* Dark theme support */
+@media (prefers-color-scheme: dark) {
+  .yt-block-button {
+    background: #ff4444;
+    color: white;
+  }
+  
+  .yt-block-button:hover {
+    background: #ff6666;
+  }
+  
+  .yt-block-button.blocked {
+    background: #4caf50;
+  }
+  
+  .yt-block-button.blocked:hover {
+    background: #66bb6a;
+  }
+  
+  .yt-block-notification {
+    background: #1f1f1f;
+    color: white;
+    border: 1px solid #333;
+  }
+}
+
+/* Ensure buttons work well with YouTube's existing styles */
+ytd-rich-item-renderer .yt-block-button,
+ytd-video-renderer .yt-block-button {
+  margin-top: 2px;
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+  .yt-block-button {
+    font-size: 11px;
+    width: 18px;
+    height: 18px;
+    min-width: 18px;
+    min-height: 18px;
+    margin-left: 4px;
+  }
+  
+  .yt-block-notification {
+    right: 10px;
+    top: 10px;
+    padding: 10px 16px;
+    font-size: 13px;
+  }
+}
+
+/* Hide blocked videos completely */
+[data-blocked-by-extension="true"] {
+  display: none !important;
+}
+
+/* Ensure proper spacing around block buttons */
+.ytd-channel-name .yt-block-button {
+  margin-left: 6px;
+  margin-top: 1px;
+}
+
+/* For new YouTube homepage layout */
+.yt-content-metadata-view-model__metadata-row .yt-block-button {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+/* Fix for different YouTube layouts */
+ytd-rich-grid-renderer .yt-block-button,
+ytd-rich-shelf-renderer .yt-block-button {
+  position: relative;
+  z-index: 10;
+}
+
+/* Ensure button visibility on different backgrounds */
+.yt-block-button {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.yt-block-button.blocked {
+  box-shadow: 0 1px 3px rgba(76, 175, 80, 0.3);
+}
