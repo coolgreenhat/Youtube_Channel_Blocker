@@ -114,7 +114,10 @@ class PopupManager {
     if (!this.searchQuery) return this.blockedChannels;
     return this.blockedChannels.filter(c => {
       const name = typeof c === 'object' ? c.name : c;
-      return name.toLowerCase().includes(this.searchQuery);
+      const aliases = typeof c === 'object' && Array.isArray(c.aliases)
+        ? c.aliases.filter(a => !String(a).startsWith('avatar:'))
+        : [];
+      return [name, ...aliases].join(' ').toLowerCase().includes(this.searchQuery);
     });
   }
 

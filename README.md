@@ -5,6 +5,7 @@ A Chrome extension that allows you to block channels from appearing in your YouT
 ## Features
 
 - **Block Channels**: Click the red "Block" button next to any channel name to block that channel
+- **Collaboration Videos**: Cards that show multiple channels (avatar stacks, "A and B", or "A and 2 more") are detected and hidden when any of their channels is blocked
 - **Unblock Channels**: Click the green "Unblock" button to remove a channel from your blocked list
 - **Automatic Hiding**: Videos from blocked channels are automatically hidden from your recommendations
 - **Manage Blocked List**: Use the extension popup to view and manage all your blocked channels

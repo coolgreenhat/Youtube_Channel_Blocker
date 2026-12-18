@@ -15,7 +15,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       getBlockedChannels().then(sendResponse);
       return true; // keep channel open for async response
     case 'addBlockedChannel':
-      addBlockedChannel(request.channelName).then(sendResponse);
+      addBlockedChannel(request.channelName, request.aliases).then(sendResponse);
+      return true;
+    case 'syncBlockedChannelAliases':
+      syncBlockedChannelAliases(request.channelName, request.aliases).then(sendResponse);
       return true;
     case 'removeBlockedChannel':
       removeBlockedChannel(request.channelName).then(sendResponse);
@@ -93,78 +96,243 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 
 // ─── Blocked Channels ────────────────────────────────────────────────────────
 
-async function getBlockedChannels() {
-  try {
-    const result = await chrome.storage.local.get([STORAGE_KEY_CHANNELS]);
-    const raw = result[STORAGE_KEY_CHANNELS] || [];
-    // Normalise legacy entries (plain strings) to objects
-    const normalised = raw
-      .map(c => (typeof c === 'object' && c !== null ? c : { name: String(c), blockedAt: 0 }))
-      .sort((a, b) => (b.blockedAt || 0) - (a.blockedAt || 0));
-    return { success: true, blockedChannels: normalised };
-  } catch (error) {
-    console.error('[getBlockList]', error);
-    return { success: false, error: error.message };
+// Each entry is { name, aliases, blockedAt }.
+// aliases hold other identities for the same channel/collab card:
+// display names, additional handles, and avatar fingerprints ("avatar:...")
+// so collaboration cards (which often expose only a display name or avatars)
+// still match a blocked channel after a reload.
+
+function normaliseAliases(aliases, excludeName = '') {
+  const out = new Set();
+  const list = Array.isArray(aliases) ? aliases : [];
+  const exclude = String(excludeName || '').toLowerCase().trim();
+  for (const alias of list) {
+    const value = String(alias ?? '').toLowerCase().trim();
+    if (!value || value === exclude) continue;
+    out.add(value);
   }
+  return [...out];
 }
 
-async function addBlockedChannel(channelName) {
-  try {
-    const result = await chrome.storage.local.get([STORAGE_KEY_CHANNELS]);
-    let stored = (result[STORAGE_KEY_CHANNELS] || []).map(c =>
-      typeof c === 'object' && c !== null ? c : { name: String(c), blockedAt: 0 }
-    );
+function normaliseStoredChannels(raw) {
+  return (Array.isArray(raw) ? raw : [])
+    .map((c) => {
+      if (typeof c === 'object' && c !== null) {
+        const name = String(c.name ?? c.displayName ?? '').toLowerCase().trim();
+        return {
+          name,
+          aliases: normaliseAliases(c.aliases, name),
+          blockedAt: Number(c.blockedAt) || 0
+        };
+      }
+      return { name: String(c).toLowerCase().trim(), aliases: [], blockedAt: 0 };
+    })
+    .filter((c) => c.name);
+}
 
-    const nameLower = channelName.toLowerCase().trim();
-    if (!nameLower) {
-      return { success: false, error: 'Empty channel name' };
+function sortChannels(channels) {
+  return [...channels].sort((a, b) => (b.blockedAt || 0) - (a.blockedAt || 0));
+}
+
+let channelQueue = Promise.resolve();
+
+function queueChannelTask(task) {
+  const result = channelQueue.then(task, task);
+  channelQueue = result.then(() => {}, () => {});
+  return result;
+}
+
+function getBlockedChannels() {
+  return queueChannelTask(async () => {
+    try {
+      const result = await chrome.storage.local.get([STORAGE_KEY_CHANNELS]);
+      const normalised = sortChannels(normaliseStoredChannels(result[STORAGE_KEY_CHANNELS]));
+      return { success: true, blockedChannels: normalised };
+    } catch (error) {
+      console.error('[getBlockList]', error);
+      return { success: false, error: error.message };
     }
+  });
+}
 
-    // Prevent duplicates (case-insensitive; also collapse legacy mixed-case)
-    if (stored.some(c => String(c.name).toLowerCase() === nameLower)) {
-      const sorted = [...stored].sort((a, b) => (b.blockedAt || 0) - (a.blockedAt || 0));
-      return { success: true, blockedChannels: sorted, alreadyExists: true };
+function splitAliases(aliases) {
+  const nonAvatar = [];
+  const avatars = [];
+  for (const alias of Array.isArray(aliases) ? aliases : []) {
+    if (String(alias).startsWith('avatar:')) avatars.push(alias);
+    else nonAvatar.push(alias);
+  }
+  return { nonAvatar, avatars };
+}
+
+function normaliseChannelKey(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/^@+/, '')
+    .replace(/[\s._-]+/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function addChannelKeys(set, value) {
+  const raw = String(value || '').toLowerCase().trim();
+  if (!raw) return;
+  set.add(raw);
+  const normalised = normaliseChannelKey(raw);
+  if (normalised) set.add(normalised);
+}
+
+function entryNameKeys(entry) {
+  const { nonAvatar } = splitAliases(entry.aliases);
+  const keys = new Set();
+  addChannelKeys(keys, entry.name);
+  for (const alias of nonAvatar) addChannelKeys(keys, alias);
+  return keys;
+}
+
+function addBlockedChannel(channelName, aliases = []) {
+  return queueChannelTask(async () => {
+    try {
+      const result = await chrome.storage.local.get([STORAGE_KEY_CHANNELS]);
+      let stored = normaliseStoredChannels(result[STORAGE_KEY_CHANNELS]);
+
+      const nameLower = String(channelName || '').toLowerCase().trim();
+      if (!nameLower) {
+        return { success: false, error: 'Empty channel name' };
+      }
+
+      const incomingAliases = normaliseAliases(aliases, nameLower);
+      const incomingKeys = new Set();
+      addChannelKeys(incomingKeys, nameLower);
+      for (const alias of splitAliases(incomingAliases).nonAvatar) {
+        addChannelKeys(incomingKeys, alias);
+      }
+
+      // Merge entries that describe the same channel/collaboration by name or
+      // handle, so unblocking from either card never leaves a duplicate behind.
+      const matches = stored.filter((c) => {
+        const keys = entryNameKeys(c);
+        for (const key of incomingKeys) {
+          if (keys.has(key)) return true;
+        }
+        return false;
+      });
+
+      if (matches.length) {
+        const target = matches[0];
+        for (const other of matches.slice(1)) {
+          target.aliases = normaliseAliases(
+            [...(target.aliases || []), other.name, ...(other.aliases || [])],
+            target.name
+          );
+          stored = stored.filter((c) => c !== other);
+        }
+        target.aliases = normaliseAliases(
+          [...(target.aliases || []), nameLower, ...incomingAliases],
+          target.name
+        );
+        await chrome.storage.local.set({ [STORAGE_KEY_CHANNELS]: stored });
+        return { success: true, blockedChannels: sortChannels(stored), alreadyExists: true };
+      }
+
+      stored.push({ name: nameLower, aliases: incomingAliases, blockedAt: Date.now() });
+      await chrome.storage.local.set({ [STORAGE_KEY_CHANNELS]: stored });
+
+      return { success: true, blockedChannels: sortChannels(stored) };
+    } catch (error) {
+      console.error('[addBlockedChannel]', error);
+      return { success: false, error: error.message };
     }
-
-    stored.push({ name: nameLower, blockedAt: Date.now() });
-    await chrome.storage.local.set({ [STORAGE_KEY_CHANNELS]: stored });
-
-    const sorted = [...stored].sort((a, b) => (b.blockedAt || 0) - (a.blockedAt || 0));
-    return { success: true, blockedChannels: sorted };
-  } catch (error) {
-    console.error('[addBlockedChannel]', error);
-    return { success: false, error: error.message };
-  }
+  });
 }
 
-async function removeBlockedChannel(channelName) {
-  try {
-    const result = await chrome.storage.local.get([STORAGE_KEY_CHANNELS]);
-    let stored = (result[STORAGE_KEY_CHANNELS] || []).map(c =>
-      typeof c === 'object' && c !== null ? c : { name: String(c), blockedAt: 0 }
-    );
+// Merge extra aliases into an existing entry only. Never creates an entry,
+// so a stale sync cannot re-block a channel the user just unblocked.
+function syncBlockedChannelAliases(channelName, aliases = []) {
+  return queueChannelTask(async () => {
+    try {
+      const result = await chrome.storage.local.get([STORAGE_KEY_CHANNELS]);
+      let stored = normaliseStoredChannels(result[STORAGE_KEY_CHANNELS]);
 
-    const nameLower = channelName.toLowerCase().trim();
-    // Match case-insensitively so legacy mixed-case entries still unblock
-    const filtered = stored.filter(c => String(c.name).toLowerCase() !== nameLower);
-    await chrome.storage.local.set({ [STORAGE_KEY_CHANNELS]: filtered });
+      const nameLower = String(channelName || '').toLowerCase().trim();
+      if (!nameLower) {
+        return { success: true, blockedChannels: sortChannels(stored), skipped: true };
+      }
 
-    const sorted = [...filtered].sort((a, b) => (b.blockedAt || 0) - (a.blockedAt || 0));
-    return { success: true, blockedChannels: sorted };
-  } catch (error) {
-    console.error('[removeBlockedChannel]', error);
-    return { success: false, error: error.message };
-  }
+      const incomingAliases = normaliseAliases(aliases, nameLower);
+      const incomingKeys = new Set();
+      addChannelKeys(incomingKeys, nameLower);
+      for (const alias of splitAliases(incomingAliases).nonAvatar) {
+        addChannelKeys(incomingKeys, alias);
+      }
+
+      const matches = stored.filter((c) => {
+        const keys = entryNameKeys(c);
+        for (const key of incomingKeys) {
+          if (keys.has(key)) return true;
+        }
+        return false;
+      });
+      if (!matches.length) {
+        return { success: true, blockedChannels: sortChannels(stored), skipped: true };
+      }
+
+      const target = matches[0];
+      for (const other of matches.slice(1)) {
+        target.aliases = normaliseAliases(
+          [...(target.aliases || []), other.name, ...(other.aliases || [])],
+          target.name
+        );
+        stored = stored.filter((c) => c !== other);
+      }
+      target.aliases = normaliseAliases(
+        [...(target.aliases || []), nameLower, ...incomingAliases],
+        target.name
+      );
+      await chrome.storage.local.set({ [STORAGE_KEY_CHANNELS]: stored });
+      return { success: true, blockedChannels: sortChannels(stored), alreadyExists: true };
+    } catch (error) {
+      console.error('[syncBlockedChannelAliases]', error);
+      return { success: false, error: error.message };
+    }
+  });
 }
 
-async function clearAllBlockedChannels() {
-  try {
-    await chrome.storage.local.set({ [STORAGE_KEY_CHANNELS]: [] });
-    return { success: true, blockedChannels: [] };
-  } catch (error) {
-    console.error('[clearAll]', error);
-    return { success: false, error: error.message };
-  }
+function removeBlockedChannel(channelName) {
+  return queueChannelTask(async () => {
+    try {
+      const result = await chrome.storage.local.get([STORAGE_KEY_CHANNELS]);
+      let stored = normaliseStoredChannels(result[STORAGE_KEY_CHANNELS]);
+
+      const removeKeys = new Set();
+      addChannelKeys(removeKeys, channelName);
+      // Match the stored name or any non-avatar alias, case-insensitively.
+      const filtered = stored.filter((c) => {
+        const keys = entryNameKeys(c);
+        for (const key of removeKeys) {
+          if (keys.has(key)) return false;
+        }
+        return true;
+      });
+      await chrome.storage.local.set({ [STORAGE_KEY_CHANNELS]: filtered });
+
+      return { success: true, blockedChannels: sortChannels(filtered) };
+    } catch (error) {
+      console.error('[removeBlockedChannel]', error);
+      return { success: false, error: error.message };
+    }
+  });
+}
+
+function clearAllBlockedChannels() {
+  return queueChannelTask(async () => {
+    try {
+      await chrome.storage.local.set({ [STORAGE_KEY_CHANNELS]: [] });
+      return { success: true, blockedChannels: [] };
+    } catch (error) {
+      console.error('[clearAll]', error);
+      return { success: false, error: error.message };
+    }
+  });
 }
 
 // ─── Blocking Patterns ───────────────────────────────────────────────────────
