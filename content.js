@@ -1,303 +1,454 @@
-// YouTube Channel Blocker Content Script
-class YouTubeChannelBlocker {
-    constructor() {
-      this.blockedChannels = new Set();
-      this.blockingPatterns = [];
-      this.observer = null;
-      this.processTimeout = null; // For debouncing
-      this.init();
-    }
-  
-    async init() {
-      await this.loadBlockedChannels();
-      await this.loadBlockingPatterns();
-      this.startObserver();
-      this.processExistingContent();
-      
-      // Listen for storage changes from background/popup
-      chrome.storage.onChanged.addListener((changes, namespace) => {
-        if (namespace === 'sync') {
-          if (changes.blockedChannels) {
-            this.blockedChannels = new Set(changes.blockedChannels.newValue || []);
-          }
-          if (changes.blockingPatterns) {
-            this.blockingPatterns = changes.blockingPatterns.newValue || [];
-          }
-          // Re-process to update buttons and hide/show videos
-          this.processExistingContent();
-        }
-      });
-    }
-  
-    async loadBlockedChannels() {
-      try {
-        const result = await chrome.storage.sync.get(['blockedChannels']);
-        this.blockedChannels = new Set(result.blockedChannels || []);
-      } catch (error) {
-        console.error('Error loading blocked channels:', error);
-      }
-    }
+// YouTube Channel Blocker — Content Script
+// Brave + Chrome. Works with Polymer cards and modern yt-lockup-view-model.
 
-    async loadBlockingPatterns() {
-      try {
-        const result = await chrome.storage.sync.get(['blockingPatterns']);
-        this.blockingPatterns = result.blockingPatterns || [];
-      } catch (error) {
-        console.error('Error loading blocking patterns:', error);
-      }
-    }
-  
-    startObserver() {
-      // Only observe the main content container if possible for better performance
-      const targetNode = document.getElementById('contents') || document.body;
-  
-      this.observer = new MutationObserver(() => {
-          // Debounce processing to avoid excessive calls
-          clearTimeout(this.processTimeout);
-          this.processTimeout = setTimeout(() => {
-            this.processExistingContent();
-          }, 100);
-      });
-  
-      this.observer.observe(targetNode, {
-        childList: true,
-        subtree: true
-      });
-    }
-  
-    processExistingContent() {
-      // Target the main video container elements on YouTube
-      const videoContainers = document.querySelectorAll(
-        'ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-watch-next-secondary-results-renderer yt-lockup-view-model'
+const BUTTON_CLASS = 'ycb-block-btn';
+const HIDDEN_ATTR = 'data-blocked-by-extension';
+const CHANNEL_ATTR = 'data-ycb-channel';
+const DEBUG = false;
+
+let blockedChannels = new Set();
+let blockingPatterns = [];
+
+init();
+
+async function init() {
+  log('content script loaded', location.href);
+  await loadBlocklist();
+  registerListeners();
+  processAllVideos({ force: true });
+  // YouTube hydrates cards after first paint — sweep a few more times
+  [600, 1500, 3000].forEach((ms) => setTimeout(() => processAllVideos(), ms));
+}
+
+function registerListeners() {
+  window.addEventListener('yt-navigate-finish', () => {
+    setTimeout(() => processAllVideos({ force: true }), 300);
+    setTimeout(() => processAllVideos(), 1000);
+  });
+
+  const observer = new MutationObserver(debounce(() => processAllVideos(), 200));
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.action !== 'blocklistUpdated') return;
+    if (msg.blockedChannels) {
+      blockedChannels = new Set(
+        msg.blockedChannels.map((c) =>
+          typeof c === 'object' ? c.name.toLowerCase() : String(c).toLowerCase()
+        )
       );
-      
-      videoContainers.forEach((container) => {
-          // Find channel name element within the container
-          const channelLink = this.getChannelNameElement(container);
-          if (!channelLink) {
-              // Mark as processed even if no channel link is found to avoid re-querying
-              container.setAttribute('data-block-processed', 'true');
-              return;
-          }
-  
-          const channelName = this.extractChannelName(channelLink);
-          if (!channelName) return;
+    }
+    if (msg.blockingPatterns) blockingPatterns = msg.blockingPatterns;
+    processAllVideos({ force: true });
+  });
+}
 
-          const channelNameLower = channelName.toLowerCase();
-          const videoTitle = this.getVideoTitle(container);
-          
-          // Check both direct channel blocking and pattern-based blocking
-          const isDirectBlocked = this.blockedChannels.has(channelNameLower);
-          const isPatternBlocked = this.shouldBlockByPattern(channelName, videoTitle);
-          const isBlocked = isDirectBlocked || isPatternBlocked;
-  
-          // 1. Manage Block Button
-          if (!container.hasAttribute('data-block-processed')) {
-              this.addBlockButtonToContainer(container, channelName, isBlocked);
-              container.setAttribute('data-block-processed', 'true');
-          } else {
-              // Update button state on existing container
-              const button = container.querySelector('.yt-block-button');
-              if (button) {
-                  this.updateBlockButtonState(button, isBlocked);
-              }
-          }
-          
-          // 2. Hide/Show Video
-          this.toggleVideoVisibility(container, isBlocked);
-      });
+async function loadBlocklist() {
+  try {
+    const response = await chrome.runtime.sendMessage({ action: 'getBlockedChannels' });
+    if (response?.success) {
+      blockedChannels = new Set(
+        response.blockedChannels.map((c) =>
+          typeof c === 'object' ? c.name.toLowerCase() : String(c).toLowerCase()
+        )
+      );
     }
-  
-    addBlockButtonToContainer(container, channelName, isBlocked) {
-      // Find the best container for the button inside the video card
-      const channelLinkContainer = this.findButtonContainer(container);
-      
-      if (channelLinkContainer && !channelLinkContainer.querySelector('.yt-block-button')) {
-        const blockButton = this.createBlockButton(channelName, isBlocked);
-        channelLinkContainer.style.position = 'relative';
-        channelLinkContainer.appendChild(blockButton);
-      }
-    }
-  
-    findButtonContainer(videoContainer) {
-      // Try to find a common container for channel links/metadata
-      let container = videoContainer.querySelector('.ytd-channel-name, .yt-content-metadata-view-model__metadata-row, ytd-video-meta-block');
-      if (container) return container;
-      
-      // For "Up Next" section, look for the metadata row
-      container = videoContainer.querySelector('.yt-content-metadata-view-model');
-      if (container) return container;
-      
-      // Fallback to a parent that seems appropriate for the metadata
-      return videoContainer.querySelector('#metadata-line') || videoContainer;
-    }
-  
-    getChannelNameElement(container) {
-      // More targeted selector for channel links inside the main container
-      let channelElement = container.querySelector('a[href*="/@"]') || 
-                          container.querySelector('ytd-channel-name a') ||
-                          container.querySelector('.yt-core-attributed-string__link[href*="/channel/"]');
-      
-      // If no clickable channel link found, look for channel name text (like "Netflix India")
-      if (!channelElement) {
-        // Look for channel name in metadata text
-        const metadataText = container.querySelector('.yt-content-metadata-view-model__metadata-text');
-        if (metadataText && metadataText.textContent && !metadataText.querySelector('a')) {
-          // This is likely a channel name that's not clickable
-          channelElement = metadataText;
-        }
-      }
-      
-      return channelElement;
-    }
-  
-    extractChannelNameFromLink(element) {
-      // Handle both clickable links and plain text channel names
-      let channelName = element.textContent?.trim();
-      
-      if (channelName) {
-        // Remove verified badge text if present
-        channelName = channelName.replace(/\s*✓\s*$/, '').trim();
-      }
-      
-      // If no text content, try href attribute (for clickable links)
-      if (!channelName && element.href) {
-        const href = element.href || element.getAttribute('href');
-        if (href) {
-          const match = href.match(/\/@([^\/\?]+)/);
-          if (match) {
-            channelName = match[1];
-          }
-        }
-      }
-      
-      return channelName;
-    }
-  
-    extractChannelName(channelNameElement) {
-      return this.extractChannelNameFromLink(channelNameElement);
-    }
+  } catch (e) {
+    console.error('[YCBlocker] Failed to load blocked channels:', e);
+  }
 
-    // Wildcard pattern matching function
-    matchesPattern(text, pattern) {
-      if (!text || !pattern) return false;
-      
-      // Convert to lowercase for case-insensitive matching
-      text = text.toLowerCase();
-      pattern = pattern.toLowerCase();
-      
-      // Convert wildcard pattern to regex
-      // Escape special regex characters except *
-      const escapedPattern = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&');
-      // Replace * with .* for regex wildcard matching
-      const regexPattern = escapedPattern.replace(/\\\*/g, '.*');
-      
-      // Create regex with case-insensitive flag
-      const regex = new RegExp('^' + regexPattern + '$', 'i');
-      
-      return regex.test(text);
-    }
+  try {
+    const response = await chrome.runtime.sendMessage({ action: 'getBlockingPatterns' });
+    if (response?.success) blockingPatterns = response.blockingPatterns || [];
+  } catch (e) {
+    console.error('[YCBlocker] Failed to load patterns:', e);
+  }
+}
 
-    // Check if content should be blocked based on patterns
-    shouldBlockByPattern(channelName, videoTitle) {
-      return this.blockingPatterns.some(pattern => {
-        if (pattern.type === 'channel' && channelName) {
-          return this.matchesPattern(channelName, pattern.pattern);
-        }
-        if (pattern.type === 'video' && videoTitle) {
-          return this.matchesPattern(videoTitle, pattern.pattern);
-        }
-        return false;
-      });
-    }
+// ─── Deep DOM helpers (open shadow roots) ────────────────────────────────────
 
-    // Get video title from container
-    getVideoTitle(container) {
-      const titleElement = container.querySelector('h3 a, .yt-lockup-metadata-view-model__title');
-      return titleElement ? titleElement.textContent?.trim() : null;
+function deepQuerySelector(root, selector) {
+  if (!root) return null;
+  if (root.querySelector) {
+    const hit = root.querySelector(selector);
+    if (hit) return hit;
+  }
+  const children = root.children || root.childNodes || [];
+  for (const child of children) {
+    if (child.nodeType !== 1) continue;
+    if (child.shadowRoot) {
+      const hit = deepQuerySelector(child.shadowRoot, selector);
+      if (hit) return hit;
     }
-  
-    createBlockButton(channelName, isBlocked) {
-      const button = document.createElement('button');
-      button.className = 'yt-block-button';
-      this.updateBlockButtonState(button, isBlocked);
-      
-      button.addEventListener('click', (e) => {
+    const hit = deepQuerySelector(child, selector);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function deepQuerySelectorAll(root, selector, acc = []) {
+  if (!root) return acc;
+  if (root.querySelectorAll) {
+    try {
+      acc.push(...root.querySelectorAll(selector));
+    } catch (_) {
+      /* invalid selector in this root */
+    }
+  }
+  const children = root.children || [];
+  for (const child of children) {
+    if (child.shadowRoot) deepQuerySelectorAll(child.shadowRoot, selector, acc);
+    deepQuerySelectorAll(child, selector, acc);
+  }
+  return acc;
+}
+
+// ─── Video cards ─────────────────────────────────────────────────────────────
+
+const VIDEO_SELECTORS = [
+  'ytd-rich-item-renderer',
+  'ytd-video-renderer',
+  'ytd-compact-video-renderer',
+  'ytd-grid-video-renderer',
+  'ytd-playlist-video-renderer',
+  'ytd-reel-item-renderer',
+  'yt-lockup-view-model',
+].join(', ');
+
+function processAllVideos(options = {}) {
+  const cards = document.querySelectorAll(VIDEO_SELECTORS);
+  let processed = 0;
+  let withChannel = 0;
+  let withButton = 0;
+
+  cards.forEach((element) => {
+    // Prefer outer Polymer wrapper when it contains a lockup
+    if (
+      element.matches('yt-lockup-view-model') &&
+      element.closest('ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer')
+    ) {
+      return;
+    }
+    // Skip shelf / ad shells with no real video card
+    if (element.matches('ytd-rich-item-renderer') && !hasVideoSurface(element)) return;
+
+    processed += 1;
+    const ok = processVideoElement(element, options);
+    if (ok) {
+      withChannel += 1;
+      if (findExistingButton(element)) withButton += 1;
+    }
+  });
+
+  log(`sweep cards=${cards.length} checked=${processed} channel=${withChannel} buttons=${withButton}`);
+}
+
+function hasVideoSurface(element) {
+  return !!(
+    deepQuerySelector(element, 'yt-lockup-view-model') ||
+    deepQuerySelector(element, 'ytd-rich-grid-media') ||
+    deepQuerySelector(element, 'a#thumbnail') ||
+    deepQuerySelector(element, 'a[href*="/watch"]') ||
+    deepQuerySelector(element, 'a[href*="/shorts/"]')
+  );
+}
+
+function processVideoElement(element, { force = false } = {}) {
+  const channelInfo = extractChannelInfo(element);
+  if (!channelInfo) return false;
+
+  const { key, displayName } = channelInfo;
+  const prevKey = element.getAttribute(CHANNEL_ATTR);
+  const existingBtn = findExistingButton(element);
+  const title = getVideoTitle(element);
+  const isBlocked =
+    isChannelBlocked(key, displayName) || matchesPattern(displayName, title);
+
+  if (!force && prevKey === key && existingBtn) {
+    applyBlockState(element, isBlocked);
+    updateButtonState(existingBtn, key, displayName, isBlocked);
+    return true;
+  }
+
+  element.setAttribute(CHANNEL_ATTR, key);
+  applyBlockState(element, isBlocked);
+  injectBlockButton(element, key, displayName, isBlocked);
+  return true;
+}
+
+function isChannelBlocked(key, displayName) {
+  return (
+    blockedChannels.has(key.toLowerCase()) ||
+    blockedChannels.has(displayName.toLowerCase())
+  );
+}
+
+function applyBlockState(element, isBlocked) {
+  if (isBlocked) {
+    element.setAttribute(HIDDEN_ATTR, 'true');
+    element.style.setProperty('display', 'none', 'important');
+  } else {
+    element.removeAttribute(HIDDEN_ATTR);
+    element.style.removeProperty('display');
+  }
+}
+
+function extractChannelInfo(videoElement) {
+  // Prefer metadata regions so we don't grab unrelated @ links
+  const metadataRoot =
+    deepQuerySelector(videoElement, 'yt-content-metadata-view-model') ||
+    deepQuerySelector(videoElement, '.yt-lockup-metadata-view-model__metadata') ||
+    deepQuerySelector(videoElement, '#channel-name') ||
+    deepQuerySelector(videoElement, 'ytd-channel-name') ||
+    deepQuerySelector(videoElement, '#byline-container') ||
+    deepQuerySelector(videoElement, '#byline') ||
+    videoElement;
+
+  const linkSelectors = [
+    'a.yt-core-attributed-string__link[href*="/@"]',
+    'a.yt-core-attributed-string__link[href*="/channel/"]',
+    'a.yt-simple-endpoint[href*="/@"]',
+    'a.yt-simple-endpoint[href*="/channel/"]',
+    'a.yt-simple-endpoint[href*="/c/"]',
+    'a.yt-simple-endpoint[href*="/user/"]',
+    '#channel-name a[href]',
+    'ytd-channel-name a[href]',
+    '#byline a[href]',
+    'a[href*="/@"]',
+    'a[href*="/channel/"]',
+  ];
+
+  for (const sel of linkSelectors) {
+    const links = deepQuerySelectorAll(metadataRoot, sel);
+    for (const link of links) {
+      const href = link.getAttribute('href') || '';
+      if (/\/(watch|shorts|playlist|clip)\b/i.test(href)) continue;
+      const fromHref = channelKeyFromHref(href);
+      const text = (link.innerText || link.textContent || '').trim();
+      if (fromHref) return { key: fromHref, displayName: text || fromHref };
+      if (text && !looksLikeMetadataNoise(text)) return { key: text, displayName: text };
+    }
+  }
+
+  // Whole-card fallback (some lockups put channel link outside metadata VM)
+  if (metadataRoot !== videoElement) {
+    const links = deepQuerySelectorAll(videoElement, 'a[href*="/@"], a[href*="/channel/"]');
+    for (const link of links) {
+      const href = link.getAttribute('href') || '';
+      if (/\/(watch|shorts|playlist|clip)\b/i.test(href)) continue;
+      const fromHref = channelKeyFromHref(href);
+      const text = (link.innerText || link.textContent || '').trim();
+      if (fromHref) return { key: fromHref, displayName: text || fromHref };
+    }
+  }
+
+  const textSelectors = [
+    '#channel-name #text',
+    'ytd-channel-name #text',
+    '#byline',
+    '.yt-content-metadata-view-model__metadata-text',
+  ];
+  for (const sel of textSelectors) {
+    const el = deepQuerySelector(metadataRoot, sel);
+    if (!el) continue;
+    const text = (el.innerText || el.textContent || '').trim().split('\n')[0].trim();
+    if (text && !looksLikeMetadataNoise(text)) return { key: text, displayName: text };
+  }
+
+  return null;
+}
+
+function channelKeyFromHref(href) {
+  if (!href) return null;
+  try {
+    const path = href.startsWith('http') ? new URL(href).pathname : href;
+    const handle = path.match(/\/(@[\w.-]+)/);
+    if (handle) return handle[1];
+    const channelId = path.match(/\/channel\/(UC[\w-]+)/);
+    if (channelId) return channelId[1];
+    const custom = path.match(/\/(?:c|user)\/([\w.-]+)/);
+    if (custom) return custom[1];
+  } catch (_) {
+    /* ignore */
+  }
+  return null;
+}
+
+function looksLikeMetadataNoise(text) {
+  return (
+    /^\d[\d,.]*\s*(views?|watching)/i.test(text) ||
+    /^\d+\s*(second|minute|hour|day|week|month|year)s?\s+ago$/i.test(text) ||
+    /^Streamed\s+\d+/i.test(text) ||
+    /^\d+:\d+/i.test(text)
+  );
+}
+
+function getVideoTitle(videoElement) {
+  const titleEl =
+    deepQuerySelector(videoElement, '#video-title') ||
+    deepQuerySelector(videoElement, 'a.yt-lockup-metadata-view-model__title') ||
+    deepQuerySelector(videoElement, 'h3 a') ||
+    deepQuerySelector(videoElement, '#video-title-link');
+  return (titleEl?.innerText || titleEl?.textContent || '').trim();
+}
+
+function matchesPattern(channelName, videoTitle = '') {
+  if (!blockingPatterns?.length) return false;
+  for (const p of blockingPatterns) {
+    try {
+      const regex = globToRegExp(p.pattern);
+      if (p.type === 'channel' && regex.test(channelName)) return true;
+      if (p.type === 'video' && videoTitle && regex.test(videoTitle)) return true;
+    } catch (e) {
+      console.warn('[YCBlocker] Invalid pattern:', p.pattern, e);
+    }
+  }
+  return false;
+}
+
+function globToRegExp(pattern) {
+  const regexStr = pattern
+    .toLowerCase()
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp(regexStr, 'i');
+}
+
+// ─── Button injection ────────────────────────────────────────────────────────
+
+function findExistingButton(videoElement) {
+  return (
+    videoElement.querySelector(`:scope > .${BUTTON_CLASS}`) ||
+    deepQuerySelector(videoElement, `.${BUTTON_CLASS}`)
+  );
+}
+
+function injectBlockButton(videoElement, channelKey, displayName, isAlreadyBlocked) {
+  let btn = findExistingButton(videoElement);
+
+  if (!btn) {
+    btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = BUTTON_CLASS;
+    // Inline styles required: extension CSS does not pierce YouTube shadow DOM
+    applyButtonBaseStyles(btn);
+    btn.addEventListener(
+      'click',
+      (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.toggleChannelBlock(channelName);
-      });
-      return button;
-    }
-    
-    updateBlockButtonState(button, isBlocked) {
-      if (isBlocked) {
-          button.classList.add('blocked');
-          button.innerHTML = '✓';
-          button.title = 'Unblock this channel';
-      } else {
-          button.classList.remove('blocked');
-          button.innerHTML = '🚫';
-          button.title = 'Block this channel';
-      }
-    }
-  
-    toggleVideoVisibility(videoElement, isBlocked) {
-      // The styles.css rule: [data-blocked-by-extension="true"] { display: none !important; }
-      if (isBlocked) {
-        // Use CSS rule for hiding
-        videoElement.setAttribute('data-blocked-by-extension', 'true');
-      } else {
-        // Remove attribute to unhide
-        videoElement.removeAttribute('data-blocked-by-extension');
-      }
-    }
-  
-    async toggleChannelBlock(channelName) {
-      const channelNameLower = channelName.toLowerCase();
-      const wasBlocked = this.blockedChannels.has(channelNameLower);
-  
-      try {
-        if (wasBlocked) {
-          // Unblock channel
-          await chrome.runtime.sendMessage({ action: 'removeBlockedChannel', channelName });
-          console.log('Content: Unblocked channel:', channelName);
-        } else {
-          // Block channel
-          await chrome.runtime.sendMessage({ action: 'addBlockedChannel', channelName });
-          console.log('Content: Blocked channel:', channelName);
-        }
-        
-        this.showNotification(
-          !wasBlocked ? 
-          `Blocked ${channelName}` : 
-          `Unblocked ${channelName}`
-        );
-      } catch (error) {
-        console.error('Error toggling channel block:', error);
-        this.showNotification('Error updating channel block');
-      }
-    }
-  
-    showNotification(message) {
-      // ... (No change to this function, it remains the same)
-      const notification = document.createElement('div');
-      notification.className = 'yt-block-notification';
-      notification.textContent = message;
-      document.body.appendChild(notification);
-      setTimeout(() => {
-        if (notification.parentNode) {
-          notification.parentNode.removeChild(notification);
-        }
-      }, 3000);
-    }
+        e.stopImmediatePropagation();
+        const key = btn.dataset.channelKey || btn.dataset.channel;
+        const name = btn.dataset.channelName || key;
+        if (key) handleBlockToggle(btn, key, name);
+      },
+      true
+    );
   }
-  
-  // Initialize the blocker when the page loads
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
-      new YouTubeChannelBlocker();
-    });
-  } else {
-    new YouTubeChannelBlocker();
+
+  updateButtonState(btn, channelKey, displayName, isAlreadyBlocked);
+
+  // Always mount on the light-DOM card host so styles + clicks stay reliable.
+  // Metadata rows often live in shadow trees where extension CSS is ignored.
+  const host = videoElement;
+  if (getComputedStyle(host).position === 'static') {
+    host.style.position = 'relative';
   }
+
+  btn.classList.add('ycb-overlay');
+  btn.classList.remove('ycb-inline');
+  Object.assign(btn.style, {
+    position: 'absolute',
+    top: '8px',
+    right: '8px',
+    margin: '0',
+  });
+
+  if (btn.parentElement !== host) host.appendChild(btn);
+}
+
+function applyButtonBaseStyles(btn) {
+  Object.assign(btn.style, {
+    boxSizing: 'border-box',
+    cursor: 'pointer',
+    border: '1px solid rgba(0,0,0,0.25)',
+    borderRadius: '999px',
+    background: '#cc0000',
+    color: '#fff',
+    fontSize: '12px',
+    fontWeight: '700',
+    fontFamily: 'Roboto, Arial, sans-serif',
+    width: '22px',
+    height: '22px',
+    minWidth: '22px',
+    minHeight: '22px',
+    padding: '0',
+    lineHeight: '1',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: '2147483647',
+    opacity: '0.95',
+    pointerEvents: 'auto',
+    boxShadow: '0 1px 4px rgba(0,0,0,0.4)',
+  });
+}
+
+function updateButtonState(btn, channelKey, displayName, isBlocked) {
+  btn.dataset.channelKey = channelKey;
+  btn.dataset.channelName = displayName;
+  btn.dataset.channel = channelKey;
+  btn.title = isBlocked ? `Unblock "${displayName}"` : `Block "${displayName}"`;
+  btn.setAttribute('aria-label', btn.title);
+  btn.textContent = isBlocked ? '✓' : '✕';
+  btn.classList.toggle('blocked', isBlocked);
+  btn.style.background = isBlocked ? '#2e7d32' : '#cc0000';
+}
+
+async function handleBlockToggle(btn, channelKey, displayName) {
+  const isCurrentlyBlocked = btn.classList.contains('blocked');
+  const action = isCurrentlyBlocked ? 'removeBlockedChannel' : 'addBlockedChannel';
+
+  btn.textContent = '…';
+  btn.disabled = true;
+
+  try {
+    const response = await chrome.runtime.sendMessage({ action, channelName: channelKey });
+    if (response?.success) {
+      const keyLower = channelKey.toLowerCase();
+      const nameLower = (displayName || '').toLowerCase();
+      if (action === 'addBlockedChannel') {
+        blockedChannels.add(keyLower);
+        if (nameLower) blockedChannels.add(nameLower);
+        updateButtonState(btn, channelKey, displayName, true);
+      } else {
+        blockedChannels.delete(keyLower);
+        blockedChannels.delete(nameLower);
+        updateButtonState(btn, channelKey, displayName, false);
+      }
+      processAllVideos({ force: true });
+    } else {
+      updateButtonState(btn, channelKey, displayName, isCurrentlyBlocked);
+      console.error('[YCBlocker] Toggle failed:', response?.error);
+    }
+  } catch (e) {
+    updateButtonState(btn, channelKey, displayName, isCurrentlyBlocked);
+    console.error('[YCBlocker] Communication error:', e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function debounce(fn, delay) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delay);
+  };
+}
+
+function log(...args) {
+  if (DEBUG) console.log('[YCBlocker]', ...args);
+  else if (args[0] === 'content script loaded') console.log('[YCBlocker]', ...args);
+}

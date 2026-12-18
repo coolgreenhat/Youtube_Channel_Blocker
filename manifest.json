@@ -1,21 +1,27 @@
 {
   "manifest_version": 3,
   "name": "YouTube Channel Blocker",
-  "version": "1.0",
+  "version": "1.1.0",
   "description": "Block channels from appearing in your YouTube recommended videos",
   "permissions": [
     "storage",
-    "activeTab"
+    "tabs"
   ],
   "host_permissions": [
-    "https://www.youtube.com/*"
+    "*://*.youtube.com/*",
+    "*://youtube.com/*"
   ],
   "content_scripts": [
     {
-      "matches": ["https://www.youtube.com/*"],
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://youtube.com/*"
+      ],
       "js": ["content.js"],
       "css": ["styles.css"],
-      "run_at": "document_end"
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ],
   "background": {
@@ -31,3 +37,5 @@
     "128": "icons/icon128.png"
   }
 }
+
+

@@ -2,8 +2,9 @@
 
 class PopupManager {
   constructor() {
-    this.blockedChannels = [];
+    this.blockedChannels = []; // [{name, blockedAt}], newest first
     this.blockingPatterns = [];
+    this.searchQuery = '';
     this.init();
   }
 
@@ -12,29 +13,14 @@ class PopupManager {
     await this.loadBlockingPatterns();
     this.setupEventListeners();
     this.updateUI();
-    
-    // Refresh data every 2 seconds to catch any changes
-    setInterval(async () => {
-      await this.loadBlockedChannels();
-      await this.loadBlockingPatterns();
-      this.updateUI();
-    }, 2000);
   }
 
   async loadBlockedChannels() {
     try {
-      const response = await chrome.runtime.sendMessage({
-        action: 'getBlockedChannels'
-      });
-      
-      console.log('Blocked channels response:', response);
-      
-      // Ensure response is valid and blockedChannels is an array
+      const response = await chrome.runtime.sendMessage({ action: 'getBlockedChannels' });
       if (response && response.success && Array.isArray(response.blockedChannels)) {
         this.blockedChannels = response.blockedChannels;
-        console.log('Loaded blocked channels:', this.blockedChannels);
       } else {
-        console.error('Invalid or error response loading blocked channels:', response);
         this.blockedChannels = [];
       }
     } catch (error) {
@@ -45,15 +31,10 @@ class PopupManager {
 
   async loadBlockingPatterns() {
     try {
-      const response = await chrome.runtime.sendMessage({
-        action: 'getBlockingPatterns'
-      });
-      
-      // Ensure response is valid and blockingPatterns is an array
+      const response = await chrome.runtime.sendMessage({ action: 'getBlockingPatterns' });
       if (response && response.success && Array.isArray(response.blockingPatterns)) {
         this.blockingPatterns = response.blockingPatterns;
       } else {
-        console.error('Invalid or error response loading blocking patterns:', response);
         this.blockingPatterns = [];
       }
     } catch (error) {
@@ -64,60 +45,222 @@ class PopupManager {
 
   setupEventListeners() {
     // Tab switching
-    const tabButtons = document.querySelectorAll('.tab-btn');
-    tabButtons.forEach(button => {
-      button.addEventListener('click', (e) => {
-        const tabName = e.target.getAttribute('data-tab');
-        this.switchTab(tabName);
-      });
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', e => this.switchTab(e.target.getAttribute('data-tab')));
     });
 
-    // Add pattern button
-    const addPatternBtn = document.getElementById('addPatternBtn');
-    addPatternBtn.addEventListener('click', () => {
-      this.addPattern();
+    // Clear all
+    document.getElementById('clearAllBtn').addEventListener('click', () => this.clearAllBlockedChannels());
+
+    // Search
+    const searchInput = document.getElementById('searchInput');
+    const clearSearchBtn = document.getElementById('clearSearchBtn');
+
+    searchInput.addEventListener('input', () => {
+      this.searchQuery = searchInput.value.trim().toLowerCase();
+      clearSearchBtn.hidden = this.searchQuery === '';
+      this.updateBlockedChannelsList();
+      this.updateFilterNote();
     });
 
-    // Pattern input enter key
-    const patternInput = document.getElementById('patternInput');
-    patternInput.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter') {
-        this.addPattern();
+    clearSearchBtn.addEventListener('click', () => {
+      searchInput.value = '';
+      this.searchQuery = '';
+      clearSearchBtn.hidden = true;
+      this.updateBlockedChannelsList();
+      this.updateFilterNote();
+      searchInput.focus();
+    });
+
+    // Add pattern
+    document.getElementById('addPatternBtn').addEventListener('click', () => this.addPattern());
+    document.getElementById('patternInput').addEventListener('keypress', e => {
+      if (e.key === 'Enter') this.addPattern();
+    });
+
+    // Unblock / remove pattern (event delegation)
+    document.addEventListener('click', e => {
+      if (e.target.classList.contains('unblock-btn')) {
+        this.unblockChannel(e.target.getAttribute('data-channel'));
+      } else if (e.target.classList.contains('remove-pattern-btn')) {
+        this.removePattern(e.target.getAttribute('data-pattern-id'));
       }
     });
   }
 
   switchTab(tabName) {
-    // Update tab buttons
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.classList.remove('active');
-    });
+    document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
     document.querySelector(`[data-tab="${tabName}"]`).classList.add('active');
-
-    // Update tab content
-    document.querySelectorAll('.tab-content').forEach(content => {
-      content.classList.remove('active');
-    });
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
     document.getElementById(`${tabName}-tab`).classList.add('active');
+  }
+
+  // ─── UI updates ─────────────────────────────────────────────────────────────
+
+  updateUI() {
+    this.updateStats();
+    this.updateBlockedChannelsList();
+    this.updatePatternsList();
+    this.updateFilterNote();
+  }
+
+  updateStats() {
+    document.getElementById('blockedCount').textContent = this.blockedChannels.length;
+    document.getElementById('patternCount').textContent = this.blockingPatterns.length;
+    document.getElementById('clearAllBtn').disabled = this.blockedChannels.length === 0;
+  }
+
+  filteredChannels() {
+    if (!this.searchQuery) return this.blockedChannels;
+    return this.blockedChannels.filter(c => {
+      const name = typeof c === 'object' ? c.name : c;
+      return name.toLowerCase().includes(this.searchQuery);
+    });
+  }
+
+  updateFilterNote() {
+    const note = document.getElementById('filterNote');
+    if (this.searchQuery) {
+      note.textContent = `(${this.filteredChannels().length} of ${this.blockedChannels.length})`;
+    } else {
+      note.textContent = '';
+    }
+  }
+
+  updateBlockedChannelsList() {
+    const list = document.getElementById('blockedChannelsList');
+    const visible = this.filteredChannels();
+
+    if (this.blockedChannels.length === 0) {
+      list.innerHTML = `
+        <div class="empty-state">
+          <p>No channels blocked yet</p>
+          <small>Visit YouTube and click the ❌ button next to channel names to block them</small>
+        </div>`;
+      return;
+    }
+
+    if (visible.length === 0) {
+      list.innerHTML = `
+        <div class="empty-state">
+          <p>No results for "<strong>${this.escapeHtml(this.searchQuery)}</strong>"</p>
+        </div>`;
+      return;
+    }
+
+    list.innerHTML = visible
+      .map(c => this.createChannelItem(typeof c === 'object' ? c.name : c))
+      .join('');
+  }
+
+  updatePatternsList() {
+    const list = document.getElementById('patternsList');
+    if (this.blockingPatterns.length === 0) {
+      list.innerHTML = `
+        <div class="empty-state">
+          <p>No wildcard patterns added yet</p>
+          <small>Add patterns to automatically block channels or videos matching specific criteria</small>
+        </div>`;
+      return;
+    }
+    list.innerHTML = this.blockingPatterns.map(p => this.createPatternItem(p)).join('');
+  }
+
+  createChannelItem(channelName) {
+    const displayName = this.formatChannelName(channelName);
+    const highlighted = this.highlightMatch(displayName, this.searchQuery);
+    return `
+      <div class="channel-item">
+        <span class="channel-name">${highlighted}</span>
+        <button class="unblock-btn" data-channel="${this.escapeHtml(channelName)}">Unblock</button>
+      </div>`;
+  }
+
+  createPatternItem(pattern) {
+    const typeDisplay = pattern.type === 'channel' ? 'Channel Name' : 'Video Title';
+    return `
+      <div class="pattern-item">
+        <div class="pattern-info">
+          <div class="pattern-text">${this.escapeHtml(pattern.pattern)}</div>
+          <div class="pattern-type">${typeDisplay}</div>
+        </div>
+        <button class="remove-pattern-btn" data-pattern-id="${pattern.id}">Remove</button>
+      </div>`;
+  }
+
+  formatChannelName(channelName) {
+    // Keep @handles and channel IDs as-is; only prettify free-form names
+    if (channelName.startsWith('@') || /^UC[\w-]{20,}$/.test(channelName)) {
+      return channelName;
+    }
+    return channelName.replace(/[_-]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+  }
+
+  highlightMatch(text, query) {
+    if (!query) return this.escapeHtml(text);
+    const safe = this.escapeHtml(text);
+    const safeQuery = this.escapeHtml(query);
+    const re = new RegExp(`(${safeQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+    return safe.replace(re, '<mark>$1</mark>');
+  }
+
+  escapeHtml(str) {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // ─── Actions ─────────────────────────────────────────────────────────────────
+
+  async unblockChannel(channelName) {
+    try {
+      const response = await chrome.runtime.sendMessage({ action: 'removeBlockedChannel', channelName });
+      if (response.success) {
+        this.blockedChannels = response.blockedChannels;
+        this.updateUI();
+        this.showSuccess(`Unblocked ${this.formatChannelName(channelName)}`);
+      } else {
+        this.showError('Failed to unblock channel');
+      }
+    } catch (error) {
+      this.showError('Failed to communicate with extension');
+    }
+  }
+
+  async clearAllBlockedChannels() {
+    if (this.blockedChannels.length === 0) return;
+    if (!confirm(`Are you sure you want to unblock all ${this.blockedChannels.length} channels?`)) return;
+    try {
+      const response = await chrome.runtime.sendMessage({ action: 'clearAllBlockedChannels' });
+      if (response.success) {
+        this.blockedChannels = response.blockedChannels;
+        this.searchQuery = '';
+        document.getElementById('searchInput').value = '';
+        document.getElementById('clearSearchBtn').hidden = true;
+        this.updateUI();
+        this.showSuccess('All channels unblocked');
+      } else {
+        this.showError('Failed to clear blocked channels');
+      }
+    } catch (error) {
+      this.showError('Failed to communicate with extension');
+    }
   }
 
   async addPattern() {
     const patternType = document.getElementById('patternType').value;
     const patternInput = document.getElementById('patternInput');
     const pattern = patternInput.value.trim();
-
-    if (!pattern) {
-      this.showError('Please enter a pattern');
-      return;
-    }
+    if (!pattern) { this.showError('Please enter a pattern'); return; }
 
     try {
       const response = await chrome.runtime.sendMessage({
         action: 'addBlockingPattern',
-        patternType: patternType,
-        pattern: pattern
+        patternType,
+        pattern
       });
-
       if (response.success) {
         this.blockingPatterns = response.blockingPatterns;
         this.updateUI();
@@ -127,202 +270,49 @@ class PopupManager {
         this.showError('Failed to add pattern');
       }
     } catch (error) {
-      console.error('Error adding pattern:', error);
       this.showError('Failed to add pattern');
     }
   }
 
   async removePattern(patternId) {
     try {
-      const response = await chrome.runtime.sendMessage({
-        action: 'removeBlockingPattern',
-        patternId: patternId
-      });
-
+      const response = await chrome.runtime.sendMessage({ action: 'removeBlockingPattern', patternId });
       if (response.success) {
         this.blockingPatterns = response.blockingPatterns;
         this.updateUI();
-        this.showSuccess('Pattern removed successfully');
+        this.showSuccess('Pattern removed');
       } else {
         this.showError('Failed to remove pattern');
       }
     } catch (error) {
-      console.error('Error removing pattern:', error);
       this.showError('Failed to remove pattern');
     }
   }
 
-  updateUI() {
-    this.updateStats();
-    this.updateBlockedChannelsList();
-    this.updatePatternsList();
-  }
+  // ─── Notifications ───────────────────────────────────────────────────────────
 
-  updateStats() {
-    const blockedCount = document.getElementById('blockedCount');
-    blockedCount.textContent = this.blockedChannels.length;
-    
-    const patternCount = document.getElementById('patternCount');
-    patternCount.textContent = this.blockingPatterns.length;
-  }
-
-  updateBlockedChannelsList() {
-    const channelsList = document.getElementById('blockedChannelsList');
-    
-    console.log('Updating blocked channels list. Count:', this.blockedChannels.length, 'Channels:', this.blockedChannels);
-    
-    if (this.blockedChannels.length === 0) {
-      channelsList.innerHTML = `
-        <div class="empty-state">
-          <p>No channels blocked yet</p>
-          <small>Visit YouTube and click the "Block" button next to channel names to start blocking channels</small>
-        </div>
-      `;
-      return;
-    }
-
-    const channelItems = this.blockedChannels.map(channelName => this.createChannelItem(channelName));
-    console.log('Generated channel items:', channelItems);
-    
-    channelsList.innerHTML = channelItems.join('');
-  }
-
-  updatePatternsList() {
-    const patternsList = document.getElementById('patternsList');
-    
-    if (this.blockingPatterns.length === 0) {
-      patternsList.innerHTML = `
-        <div class="empty-state">
-          <p>No wildcard patterns added yet</p>
-          <small>Add patterns to automatically block channels or videos matching specific criteria</small>
-        </div>
-      `;
-      return;
-    }
-
-    patternsList.innerHTML = this.blockingPatterns
-      .map(pattern => this.createPatternItem(pattern))
-      .join('');
-  }
-
-  createChannelItem(channelName) {
-    const displayName = this.formatChannelName(channelName);
-    return `
-      <div class="channel-item">
-        <span class="channel-name">${displayName}</span>
-        <button class="unblock-btn" data-channel="${channelName}">
-          Unblock
-        </button>
-      </div>
-    `;
-  }
-
-  createPatternItem(pattern) {
-    const typeDisplay = pattern.type === 'channel' ? 'Channel Name' : 'Video Title';
-    return `
-      <div class="pattern-item">
-        <div class="pattern-info">
-          <div class="pattern-text">${pattern.pattern}</div>
-          <div class="pattern-type">${typeDisplay}</div>
-        </div>
-        <button class="remove-pattern-btn" data-pattern-id="${pattern.id}">
-          Remove
-        </button>
-      </div>
-    `;
-  }
-
-  formatChannelName(channelName) {
-    // Convert channel name to a more readable format
-    return channelName
-      .replace(/[_-]/g, ' ')
-      .replace(/\b\w/g, l => l.toUpperCase());
-  }
-
-  async unblockChannel(channelName) {
-    try {
-      const response = await chrome.runtime.sendMessage({
-        action: 'removeBlockedChannel',
-        channelName: channelName
-      });
-
-      if (response.success) {
-        this.blockedChannels = response.blockedChannels;
-        this.updateUI();
-      } else {
-        console.error('Error unblocking channel:', response.error);
-        this.showError('Failed to unblock channel');
-      }
-    } catch (error) {
-      console.error('Error communicating with background script:', error);
-      this.showError('Failed to communicate with extension');
-    }
-  }
-
-
-  showSuccess(message) {
-    this.showNotification(message, 'success');
-  }
-
-  showError(message) {
-    this.showNotification(message, 'error');
-  }
+  showSuccess(message) { this.showNotification(message, 'success'); }
+  showError(message)   { this.showNotification(message, 'error'); }
 
   showNotification(message, type = 'info') {
-    // Create notification element
-    const notification = document.createElement('div');
-    notification.className = `notification notification-${type}`;
-    notification.textContent = message;
-    
-    // Style the notification
-    notification.style.cssText = `
-      position: fixed;
-      top: 10px;
-      left: 50%;
-      transform: translateX(-50%);
-      padding: 8px 16px;
-      border-radius: 4px;
-      font-size: 12px;
-      font-weight: 500;
-      z-index: 1000;
-      opacity: 0;
-      transition: opacity 0.3s ease;
-      ${type === 'success' ? 'background: #4caf50; color: white;' : ''}
-      ${type === 'error' ? 'background: #f44336; color: white;' : ''}
-      ${type === 'info' ? 'background: #2196f3; color: white;' : ''}
+    const el = document.createElement('div');
+    el.className = `notification notification-${type}`;
+    el.textContent = message;
+    el.style.cssText = `
+      position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+      padding: 8px 16px; border-radius: 4px; font-size: 12px; font-weight: 500;
+      z-index: 1000; opacity: 0; transition: opacity 0.3s ease;
+      ${type === 'success' ? 'background:#4caf50;color:white;' : ''}
+      ${type === 'error'   ? 'background:#f44336;color:white;' : ''}
+      ${type === 'info'    ? 'background:#2196f3;color:white;' : ''}
     `;
-
-    document.body.appendChild(notification);
-
-    // Show notification
+    document.body.appendChild(el);
+    setTimeout(() => (el.style.opacity = '1'), 10);
     setTimeout(() => {
-      notification.style.opacity = '1';
-    }, 10);
-
-    // Hide and remove notification
-    setTimeout(() => {
-      notification.style.opacity = '0';
-      setTimeout(() => {
-        if (notification.parentNode) {
-          notification.parentNode.removeChild(notification);
-        }
-      }, 300);
+      el.style.opacity = '0';
+      setTimeout(() => el.parentNode && el.parentNode.removeChild(el), 300);
     }, 2000);
   }
 }
 
-// Initialize popup when DOM is loaded
-document.addEventListener('DOMContentLoaded', () => {
-  const popupManager = new PopupManager();
-  
-  // Handle unblock button clicks (This delegation works for dynamically created elements)
-  document.addEventListener('click', (e) => {
-    if (e.target.classList.contains('unblock-btn')) {
-      const channelName = e.target.getAttribute('data-channel');
-      popupManager.unblockChannel(channelName);
-    } else if (e.target.classList.contains('remove-pattern-btn')) {
-      const patternId = e.target.getAttribute('data-pattern-id');
-      popupManager.removePattern(patternId);
-    }
-  });
-});
+document.addEventListener('DOMContentLoaded', () => new PopupManager());

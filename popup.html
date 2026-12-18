@@ -35,11 +35,28 @@
             <!-- Channels Tab -->
             <div id="channels-tab" class="tab-content active">
                 <div class="blocked-channels-section">
-                    <h3>Blocked Channels</h3>
+                    <div class="section-header">
+                        <h3>Blocked Channels <span id="filterNote" class="filter-note"></span></h3>
+                        <button id="clearAllBtn" class="clear-all-btn" disabled title="Clear all blocked channels">Clear All</button>
+                    </div>
+
+                    <!-- Search bar -->
+                    <div class="search-wrapper">
+                        <span class="search-icon">🔍</span>
+                        <input
+                            type="text"
+                            id="searchInput"
+                            class="search-input"
+                            placeholder="Search blocked channels…"
+                            autocomplete="off"
+                        />
+                        <button id="clearSearchBtn" class="clear-search-btn" title="Clear search" hidden>✕</button>
+                    </div>
+
                     <div id="blockedChannelsList" class="channels-list">
                         <div class="empty-state">
                             <p>No channels blocked yet</p>
-                            <small>Visit YouTube and click the "Block" button next to channel names to start blocking channels</small>
+                            <small>Visit YouTube and click the ❌ button next to channel names to block them</small>
                         </div>
                     </div>
                 </div>
@@ -80,16 +97,16 @@
             <div class="instructions-section">
                 <h3>How to use:</h3>
                 <ol>
-                    <li>Visit YouTube homepage or any video page</li>
-                    <li>Look for the red "Block" button next to channel names</li>
-                    <li>Click the button to block/unblock channels</li>
+                    <li>Visit YouTube homepage, search results, or any video page</li>
+                    <li>Click the ❌ button next to a channel name to block it</li>
+                    <li>Use Wildcards tab to block by name/title patterns</li>
                     <li>Blocked channels won't appear in your recommendations</li>
                 </ol>
             </div>
         </div>
 
         <footer class="popup-footer">
-            <p>Extension v1.0</p>
+            <p>Extension v1.2</p>
         </footer>
     </div>
 

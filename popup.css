@@ -6,12 +6,11 @@
     box-sizing: border-box;
 }
 
+/* Fix popup sizing: set fixed dimensions on html+body so Chrome renders the popup correctly */
 html {
     width: 400px;
     min-width: 400px;
     max-width: 400px;
-    height: 500px;
-    min-height: 500px;
 }
 
 body {
@@ -23,18 +22,12 @@ body {
     width: 400px;
     min-width: 400px;
     max-width: 400px;
-    min-height: 500px;
-    margin: 0;
-    padding: 0;
 }
 
 .popup-container {
     display: flex;
     flex-direction: column;
-    height: 100%;
     width: 100%;
-    min-width: 400px;
-    max-width: 400px;
 }
 
 .popup-header {
@@ -56,13 +49,12 @@ body {
 }
 
 .popup-content {
-    flex: 1;
     padding: 16px;
-    overflow-y: auto;
     width: 100%;
     box-sizing: border-box;
 }
 
+/* ── Stats ──────────────────────────────────────────────────── */
 .stats-section {
     background: #f9f9f9;
     border-radius: 8px;
@@ -92,6 +84,7 @@ body {
     font-weight: 500;
 }
 
+/* ── Tabs ───────────────────────────────────────────────────── */
 .tabs-section {
     margin-bottom: 16px;
 }
@@ -114,6 +107,7 @@ body {
     font-weight: 500;
     color: #606060;
     transition: all 0.2s ease;
+    font-family: inherit;
 }
 
 .tab-btn.active {
@@ -130,10 +124,164 @@ body {
     display: block;
 }
 
-.actions-section {
-    margin-bottom: 16px;
+/* ── Section header row (title + Clear All) ─────────────────── */
+.section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
 }
 
+.blocked-channels-section h3,
+.section-header h3 {
+    font-size: 16px;
+    font-weight: 500;
+    color: #0f0f0f;
+    margin: 0;
+}
+
+.clear-all-btn {
+    background: none;
+    border: 1px solid #ff4444;
+    color: #ff4444;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    font-family: inherit;
+    white-space: nowrap;
+}
+
+.clear-all-btn:hover:not(:disabled) {
+    background: #ff4444;
+    color: white;
+}
+
+.clear-all-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* Filter note */
+.filter-note {
+    font-size: 12px;
+    font-weight: 400;
+    color: #888;
+    margin-left: 4px;
+}
+
+/* ── Search bar ─────────────────────────────────────────────── */
+.search-wrapper {
+    display: flex;
+    align-items: center;
+    margin-bottom: 10px;
+    background: #f9f9f9;
+    border: 1px solid #e0e0e0;
+    border-radius: 6px;
+    padding: 0 8px;
+    transition: border-color 0.2s;
+}
+
+.search-wrapper:focus-within {
+    border-color: #ff0000;
+}
+
+.search-icon {
+    font-size: 13px;
+    margin-right: 6px;
+    flex-shrink: 0;
+    opacity: 0.6;
+}
+
+.search-input {
+    flex: 1;
+    border: none;
+    background: transparent;
+    padding: 8px 0;
+    font-size: 13px;
+    font-family: inherit;
+    color: #0f0f0f;
+    outline: none;
+    min-width: 0;
+}
+
+.search-input::placeholder {
+    color: #aaa;
+}
+
+.clear-search-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    color: #888;
+    font-size: 12px;
+    padding: 2px 4px;
+    border-radius: 3px;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.clear-search-btn:hover {
+    background: #e0e0e0;
+    color: #333;
+}
+
+/* ── Channel list ───────────────────────────────────────────── */
+.channels-list {
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.channel-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    background: #f9f9f9;
+    border-radius: 6px;
+    margin-bottom: 6px;
+    border: 1px solid #e0e0e0;
+}
+
+.channel-name {
+    font-weight: 500;
+    color: #0f0f0f;
+    flex: 1;
+    text-transform: capitalize;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-right: 8px;
+}
+
+/* Search highlight */
+.channel-name mark {
+    background: #fff3cd;
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+}
+
+.unblock-btn {
+    background: #4caf50;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.2s ease;
+    flex-shrink: 0;
+}
+
+.unblock-btn:hover {
+    background: #66bb6a;
+}
+
+/* ── Patterns tab ───────────────────────────────────────────── */
 .action-btn {
     width: 100%;
     padding: 10px 16px;
@@ -149,19 +297,6 @@ body {
 .action-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
-}
-
-.action-btn.danger {
-    background: #ff4444;
-    color: white;
-}
-
-.action-btn.danger:hover:not(:disabled) {
-    background: #ff6666;
-}
-
-.action-btn.danger:active:not(:disabled) {
-    background: #ff3333;
 }
 
 .action-btn.primary {
@@ -182,6 +317,13 @@ body {
     border-radius: 8px;
     padding: 16px;
     margin-bottom: 16px;
+}
+
+.add-pattern-section h3 {
+    font-size: 14px;
+    font-weight: 500;
+    margin-bottom: 12px;
+    color: #0f0f0f;
 }
 
 .pattern-form {
@@ -228,6 +370,13 @@ body {
     margin-bottom: 16px;
 }
 
+.patterns-section h3 {
+    font-size: 14px;
+    font-weight: 500;
+    margin-bottom: 12px;
+    color: #0f0f0f;
+}
+
 .patterns-list {
     max-height: 200px;
     overflow-y: auto;
@@ -246,12 +395,17 @@ body {
 
 .pattern-info {
     flex: 1;
+    min-width: 0;
+    margin-right: 8px;
 }
 
 .pattern-text {
     font-weight: 500;
     color: #0f0f0f;
     font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .pattern-type {
@@ -269,61 +423,14 @@ body {
     font-size: 11px;
     cursor: pointer;
     transition: background 0.2s ease;
+    flex-shrink: 0;
 }
 
 .remove-pattern-btn:hover {
     background: #ff6666;
 }
 
-.blocked-channels-section {
-    margin-bottom: 16px;
-}
-
-.blocked-channels-section h3 {
-    font-size: 16px;
-    font-weight: 500;
-    margin-bottom: 12px;
-    color: #0f0f0f;
-}
-
-.channels-list {
-    max-height: 200px;
-    overflow-y: auto;
-}
-
-.channel-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 8px 12px;
-    background: #f9f9f9;
-    border-radius: 6px;
-    margin-bottom: 6px;
-    border: 1px solid #e0e0e0;
-}
-
-.channel-name {
-    font-weight: 500;
-    color: #0f0f0f;
-    flex: 1;
-    text-transform: capitalize;
-}
-
-.unblock-btn {
-    background: #4caf50;
-    color: white;
-    border: none;
-    border-radius: 4px;
-    padding: 4px 8px;
-    font-size: 12px;
-    cursor: pointer;
-    transition: background 0.2s ease;
-}
-
-.unblock-btn:hover {
-    background: #66bb6a;
-}
-
+/* ── Shared empty state ─────────────────────────────────────── */
 .empty-state {
     text-align: center;
     padding: 24px 16px;
@@ -340,10 +447,12 @@ body {
     line-height: 1.4;
 }
 
+/* ── Instructions ───────────────────────────────────────────── */
 .instructions-section {
     background: #f9f9f9;
     border-radius: 8px;
     padding: 16px;
+    margin-top: 8px;
 }
 
 .instructions-section h3 {
@@ -364,6 +473,7 @@ body {
     color: #606060;
 }
 
+/* ── Footer ─────────────────────────────────────────────────── */
 .popup-footer {
     background: #f9f9f9;
     padding: 12px 16px;
@@ -376,65 +486,90 @@ body {
     color: #606060;
 }
 
-/* Scrollbar styles */
-.channels-list::-webkit-scrollbar {
+/* ── Scrollbars ─────────────────────────────────────────────── */
+.channels-list::-webkit-scrollbar,
+.patterns-list::-webkit-scrollbar {
     width: 6px;
 }
 
-.channels-list::-webkit-scrollbar-track {
+.channels-list::-webkit-scrollbar-track,
+.patterns-list::-webkit-scrollbar-track {
     background: #f1f1f1;
     border-radius: 3px;
 }
 
-.channels-list::-webkit-scrollbar-thumb {
+.channels-list::-webkit-scrollbar-thumb,
+.patterns-list::-webkit-scrollbar-thumb {
     background: #c1c1c1;
     border-radius: 3px;
 }
 
-.channels-list::-webkit-scrollbar-thumb:hover {
+.channels-list::-webkit-scrollbar-thumb:hover,
+.patterns-list::-webkit-scrollbar-thumb:hover {
     background: #a8a8a8;
 }
 
-/* Dark theme support */
+/* ── Dark theme ─────────────────────────────────────────────── */
 @media (prefers-color-scheme: dark) {
     body {
         background: #0f0f0f;
         color: #f1f1f1;
     }
 
-    .popup-header {
-        background: #cc0000;
-    }
+    .popup-header { background: #cc0000; }
 
     .stats-section,
-    .instructions-section {
+    .instructions-section,
+    .add-pattern-section {
         background: #1f1f1f;
         border: 1px solid #333;
     }
 
-    .channel-item {
+    .channel-item,
+    .pattern-item {
         background: #1f1f1f;
         border-color: #333;
     }
 
-    .channel-name {
+    .channel-name,
+    .pattern-text,
+    .blocked-channels-section h3,
+    .section-header h3,
+    .patterns-section h3,
+    .add-pattern-section h3,
+    .instructions-section h3,
+    .form-group label {
         color: #f1f1f1;
     }
+
+    .tab-buttons { background: #1f1f1f; }
+    .tab-btn.active { background: #333; color: #f1f1f1; }
 
     .popup-footer {
         background: #1f1f1f;
         border-color: #333;
     }
 
-    .blocked-channels-section h3,
-    .instructions-section h3 {
-        color: #f1f1f1;
+    .search-wrapper {
+        background: #1f1f1f;
+        border-color: #444;
     }
-}
 
-/* Responsive adjustments */
-@media (max-width: 400px) {
-    body {
-        width: 100%;
+    .search-wrapper:focus-within { border-color: #ff4444; }
+    .search-input { color: #f1f1f1; }
+
+    .clear-search-btn { color: #aaa; }
+    .clear-search-btn:hover { background: #333; color: #f1f1f1; }
+
+    .channel-name mark {
+        background: #7a6000;
+        color: #fff;
+    }
+
+    .form-group select,
+    .form-group input {
+        background: #1f1f1f;
+        border-color: #444;
+        color: #f1f1f1;
     }
 }
